@@ -1,0 +1,117 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────
+# Local Kafka development environment
+# Uses KRaft mode (no Zookeeper) — matches Kafka 3.x+ production setup
+# ─────────────────────────────────────────────────────────────────
+
+services:
+  kafka:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: kafka
+    ports:
+      - "9092:9092"       # Client (apps running outside Docker)
+      - "9093:9093"       # KRaft controller
+      - "29092:29092"     # Docker internal network
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # Explicit topic creation in production
+      KAFKA_LOG_RETENTION_HOURS: 168             # 7 days
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qg"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # Topic initializer — creates topics with proper partition/replication config
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["
+      until kafka-topics --bootstrap-server kafka:29092 --list > /dev/null 2>&1; do
+        echo 'Waiting for Kafka broker to be ready...';
+        sleep 3;
+      done;
+
+      echo 'Kafka is ready. Creating topics...';
+
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists
+        --topic order-events --partitions 6 --replication-factor 1
+        --config retention.ms=604800000
+        --config compression.type=snappy;
+
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists
+        --topic order-notifications --partitions 3 --replication-factor 1;
+
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists
+        --topic order-events.dlq --partitions 1 --replication-factor 1
+        --config retention.ms=2592000000;
+
+      echo 'Topics created successfully:';
+      kafka-topics --bootstrap-server kafka:29092 --list;
+      "]
+
+  # Kafka UI — browse topics, messages, consumer groups at http://localhost:8080
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    ports:
+      - "8080:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+
+  # Publisher API
+  publisher:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.Publisher
+    container_name: order-publisher
+    ports:
+      - "5000:8080"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      Kafka__BootstrapServers: kafka:29092
+      ASPNETCORE_ENVIRONMENT: Development
+
+  # Consumer Worker
+  consumer:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.Consumer
+    container_name: order-consumer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      Kafka__BootstrapServers: kafka:29092
+      Kafka__Consumer__GroupId: order-processing-service
+      DOTNET_ENVIRONMENT: Development
+    # Scale consumers horizontally: docker compose up --scale consumer=3
+    # Kafka will rebalance partitions across all instances automatically
+
+volumes:
+  kafka-data:

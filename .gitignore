@@ -1,0 +1,54 @@
+# .gitignore for Visual Studio / .NET projects
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Ignore the entire .vscode directory by default
+.vscode/*
+
+# Allow specific shared team configurations
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Build results
+bin/
+obj/
+out/
+publish/
+
+# Rider
+.idea/
+*.sln.iml
+
+# NuGet
+*.nupkg
+packages/
+.nuget/
+project.lock.json
+project.fragment.lock.json
+
+# Test results
+TestResults/
+*.trx
+
+# Logs
+*.log
+
+# OS generated
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Secrets and local settings
+secrets.json
+
+# Misc
+*.log
+
+# End of file

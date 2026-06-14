@@ -1,0 +1,24 @@
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS base
+WORKDIR /app
+EXPOSE 8080
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+COPY ["src/KafkaDemo.Publisher/KafkaDemo.Publisher.csproj", "src/KafkaDemo.Publisher/"]
+COPY ["src/KafkaDemo.Infrastructure/KafkaDemo.Infrastructure.csproj", "src/KafkaDemo.Infrastructure/"]
+COPY ["src/KafkaDemo.Shared/KafkaDemo.Shared.csproj", "src/KafkaDemo.Shared/"]
+COPY ["src/KafkaDemo.Domain/KafkaDemo.Domain.csproj", "src/KafkaDemo.Domain/"]
+RUN dotnet restore "src/KafkaDemo.Publisher/KafkaDemo.Publisher.csproj"
+COPY . .
+RUN dotnet build "src/KafkaDemo.Publisher/KafkaDemo.Publisher.csproj" -c Release -o /app/build
+
+FROM build AS publish
+RUN dotnet publish "src/KafkaDemo.Publisher/KafkaDemo.Publisher.csproj" -c Release -o /app/publish /p:UseAppHost=false
+
+FROM base AS final
+WORKDIR /app
+# Run as non-root user for security
+RUN adduser --disabled-password --gecos '' appuser && chown -R appuser /app
+USER appuser
+COPY --from=publish /app/publish .
+ENTRYPOINT ["dotnet", "KafkaDemo.Publisher.dll"]
